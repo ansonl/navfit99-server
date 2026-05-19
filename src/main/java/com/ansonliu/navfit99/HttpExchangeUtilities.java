@@ -82,46 +82,55 @@ public class HttpExchangeUtilities {
        */
 	}
 
-	private static String decodeRequestBodyFromHttpExchange(HttpExchange t) {
+	private static String readRequestBodyFromHttpExchange(HttpExchange t) {
 		InputStream input = t.getRequestBody();
-    StringBuilder stringBuilder = new StringBuilder();
+		StringBuilder stringBuilder = new StringBuilder();
 
-    new BufferedReader(new InputStreamReader(input))
-        .lines()
-        .forEach( (String s) -> stringBuilder.append(s + "\n") );
+		new BufferedReader(new InputStreamReader(input))
+				.lines()
+				.forEach( (String s) -> stringBuilder.append(s) );
 
-    String decodedString = null;
-    try {
-    	decodedString = URLDecoder.decode(stringBuilder.toString(), "UTF-8");
-    } catch (UnsupportedEncodingException ex) {
-    	System.out.println("Decode exception " + ex.getMessage());
-    }
+		return stringBuilder.toString();
+	}
 
-    //System.out.println(decodedString);
-    return decodedString;
+	private static String decodeFormComponent(String encodedValue) {
+		try {
+			return URLDecoder.decode(encodedValue, "UTF-8");
+		} catch (UnsupportedEncodingException ex) {
+			System.out.println("Decode exception " + ex.getMessage());
+			return encodedValue;
+		}
+	}
+
+	private static Map<String, String> parseUrlEncodedMap(String encodedData) {
+		Map<String, String> bodyMap = new HashMap<String, String>();
+
+		if (encodedData == null || encodedData.length() == 0) {
+			return bodyMap;
+		}
+
+		for (String bodyKVPair : encodedData.split("&", -1)) {
+			if (bodyKVPair.length() == 0)
+				continue;
+
+			int equalsIndex = bodyKVPair.indexOf("=");
+			String encodedKey = equalsIndex >= 0 ? bodyKVPair.substring(0, equalsIndex) : bodyKVPair;
+			String encodedValue = equalsIndex >= 0 ? bodyKVPair.substring(equalsIndex + 1) : "";
+
+			String key = decodeFormComponent(encodedKey);
+			String value = decodeFormComponent(encodedValue);
+
+			bodyMap.put(key, value);
+		}
+
+		return bodyMap;
 	}
 
 	public static Map<String, String> getRequestBodyMapFromHttpExchange(HttpExchange t) {
-		
-		Map<String, String> bodyMap = new HashMap<String, String>();
+		Map<String, String> bodyMap = parseUrlEncodedMap(readRequestBodyFromHttpExchange(t));
 
-		String decodedBody = decodeRequestBodyFromHttpExchange(t);
-
-    for (String bodyKVPair : decodedBody.split("&")) {
-    	int i = 0;
-    	String keyBuf = null;
-    	for (String bodyKVAlternating: bodyKVPair.split("=")) {
-    		if (i % 2 == 0)
-    			keyBuf = bodyKVAlternating.trim();
-    		else
-    			bodyMap.put(keyBuf, bodyKVAlternating.trim());
-
-    		i += 1;
-    	}
-    }
-		
-		/*
-		//Print out Map for debugging
+			/*
+			//Print out Map for debugging
 		for (Map.Entry<String, String> entry : bodyMap.entrySet()) {
 		  String key = entry.getKey();
 		  String value = entry.getValue();
@@ -133,26 +142,10 @@ public class HttpExchangeUtilities {
 	}
 
 	public static Map<String, String> getRequestURLParamsFromHttpExchange(HttpExchange t) {
-		
-		Map<String, String> bodyMap = new HashMap<String, String>();
+		Map<String, String> bodyMap = parseUrlEncodedMap(t.getRequestURI().getQuery());
 
-		String decodedBody = t.getRequestURI().getQuery();
-
-    for (String bodyKVPair : decodedBody.split("&")) {
-    	int i = 0;
-    	String keyBuf = null;
-    	for (String bodyKVAlternating: bodyKVPair.split("=")) {
-    		if (i % 2 == 0)
-    			keyBuf = bodyKVAlternating.trim();
-    		else
-    			bodyMap.put(keyBuf, bodyKVAlternating.trim());
-
-    		i += 1;
-    	}
-    }
-		
-		/*
-		//Print out Map for debugging
+			/*
+			//Print out Map for debugging
 		for (Map.Entry<String, String> entry : bodyMap.entrySet()) {
 		  String key = entry.getKey();
 		  String value = entry.getValue();

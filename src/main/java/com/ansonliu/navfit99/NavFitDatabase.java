@@ -130,44 +130,53 @@ public class NavFitDatabase implements JSONAware {
 	}
 
 	private static void copyFileUsingStream(File source, File dest) throws IOException {
-    InputStream is = null;
-    OutputStream os = null;
-    try {
-        is = new FileInputStream(source);
-        os = new FileOutputStream(dest);
-        byte[] buffer = new byte[1024];
-        int length;
-        while ((length = is.read(buffer)) > 0) {
-            os.write(buffer, 0, length);
-        }
-    } finally {
-        is.close();
-        os.close();
-    }
-}
+		try (InputStream is = new FileInputStream(source);
+				OutputStream os = new FileOutputStream(dest)) {
+			byte[] buffer = new byte[1024];
+			int length;
+			while ((length = is.read(buffer)) > 0) {
+				os.write(buffer, 0, length);
+			}
+		}
+	}
 
 	public void overwriteFileUUID(String fileUUID) {
-
 		try {
-			Class.forName("net.ucanaccess.jdbc.UcanaccessDriver");
-		} catch (ClassNotFoundException ex) {
-			System.out.println(this.getClass() + " ClassNotFoundException " + ex.getMessage());
+			overwriteFileUUID(fileUUID, new File(String.format("%s.%s", fileUUID, Constants.dbExtension)));
+		} catch (Exception ex) {
+			System.out.println(this.getClass() + " overwriteFileUUID exception " + ex.getClass() + ": " + ex.getMessage());
 		}
+	}
 
+	public File writeToTemporaryFile(String fileUUID) throws IOException, SQLException, ClassNotFoundException {
+		File navfitFile = Files.createTempFile("navfit99-" + fileUUID + "-", "." + Constants.dbExtension).toFile();
 		try {
-			File emptyFile = new File(Constants.nf98aEmptyPath);
-			File navfitFile = new File(String.format("%s.%s",fileUUID,Constants.dbExtension));
-			copyFileUsingStream(emptyFile, navfitFile);
+			overwriteFileUUID(fileUUID, navfitFile);
+			return navfitFile;
 		} catch (IOException ex) {
-			System.out.println("Copy file failed " + ex.getMessage());
+			Files.deleteIfExists(navfitFile.toPath());
+			throw ex;
+		} catch (SQLException ex) {
+			Files.deleteIfExists(navfitFile.toPath());
+			throw ex;
+		} catch (ClassNotFoundException ex) {
+			Files.deleteIfExists(navfitFile.toPath());
+			throw ex;
 		}
+	}
 
+	private void overwriteFileUUID(String fileUUID, File navfitFile) throws IOException, SQLException, ClassNotFoundException {
+
+		Class.forName("net.ucanaccess.jdbc.UcanaccessDriver");
+
+		File emptyFile = new File(Constants.nf98aEmptyPath);
+		copyFileUsingStream(emptyFile, navfitFile);
+
+		Connection accessConn = null;
 		try {
-			Connection accessConn;
-			accessConn = DriverManager.getConnection(String.format("jdbc:ucanaccess://%s.%s;immediatelyReleaseResources=true", fileUUID, Constants.dbExtension));
+			accessConn = DriverManager.getConnection(String.format("jdbc:ucanaccess://%s;immediatelyReleaseResources=true", navfitFile.getAbsolutePath()));
 
 			//System.out.println(folders.size());
-
 			for (Folder folder : folders) {
 				folder.saveInSQL(accessConn);
 			}
@@ -177,10 +186,9 @@ public class NavFitDatabase implements JSONAware {
 			}
 
 			accessConn.commit();
-			accessConn.close();
-
-		} catch (SQLException ex) {
-			System.out.println(this.getClass() + "Run SQL statement SQLException " + ex.getMessage());
+		} finally {
+			if (accessConn != null)
+				accessConn.close();
 		}
 	}
 
@@ -223,6 +231,10 @@ public class NavFitDatabase implements JSONAware {
 
 	public NavFitDatabase(String fileUUID) throws NavFit99FatalException {
 		loadFromDBFile(String.format("%s.%s",fileUUID,Constants.dbExtension));
+	}
+
+	public NavFitDatabase(File navfitFile) throws NavFit99FatalException {
+		loadFromDBFile(navfitFile.getAbsolutePath());
 	}
 
 	public NavFitDatabase(JSONObject obj) {

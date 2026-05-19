@@ -7,7 +7,6 @@ import java.util.*;
 import java.sql.*;
 import java.net.*;
 import java.security.*;
-import javax.xml.bind.annotation.adapters.HexBinaryAdapter;
 
 import org.json.simple.*;
 

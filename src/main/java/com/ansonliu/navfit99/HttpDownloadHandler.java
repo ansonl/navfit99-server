@@ -53,29 +53,32 @@ public class HttpDownloadHandler implements HttpHandler {
       authToken = bodyMap.get(Constants.authTokenKey);
     }
 
-    try {
-    	NavFitDatabase tmp = NavFitManagement.getNavFitDatabaseFromString(JedisManager.getNavFitDataForNavFitUUID(fileUUID, editorID, authToken));
-    	tmp.overwriteFileUUID(fileUUID);
+		try {
+			NavFitDatabase tmp = NavFitManagement.getNavFitDatabaseFromString(JedisManager.getNavFitDataForNavFitUUID(fileUUID, editorID, authToken));
+			File navfitFile = tmp.writeToTemporaryFile(fileUUID);
 
-    	File navfitFile = new File(String.format("%s.%s",fileUUID,Constants.dbExtension));
-    	FileInputStream fs = new FileInputStream(navfitFile);
-	    ByteArrayOutputStream outputBuffer = new ByteArrayOutputStream();
-	    int b;
-	    while ((b = fs.read()) >= 0) {
-	      outputBuffer.write(b);
-	    }
-	    fs.close();
+			try (FileInputStream fs = new FileInputStream(navfitFile)) {
+				ByteArrayOutputStream outputBuffer = new ByteArrayOutputStream();
+				int b;
+				while ((b = fs.read()) >= 0) {
+					outputBuffer.write(b);
+				}
 
-	    //Write directly to response object, don't convert to string, return null for this function
-	    t.getResponseHeaders().add("Content-type", "application/msaccess");
-	    t.sendResponseHeaders(200, outputBuffer.size());
-	    t.getResponseBody().write(outputBuffer.toByteArray());
-	    t.getResponseBody().close();
-	    return null;   
+				//Write directly to response object, don't convert to string, return null for this function
+				t.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+				t.getResponseHeaders().add("Content-type", "application/msaccess");
+				t.getResponseHeaders().add("Content-Disposition", String.format("attachment; filename=\"%s.%s\"", fileUUID, Constants.dbExtension));
+				t.sendResponseHeaders(200, outputBuffer.size());
+				t.getResponseBody().write(outputBuffer.toByteArray());
+				t.getResponseBody().close();
+				return null;
+			} finally {
+				navfitFile.delete();
+			}
 
-    } catch (Exception ex) {
-    	return (new JSONResponse(-1, ex.getMessage(), null, null)).toJSONString();
-    }
+		} catch (Exception ex) {
+			return (new JSONResponse(-1, ex.getMessage(), null, null)).toJSONString();
+		}
 	}
 
   @Override

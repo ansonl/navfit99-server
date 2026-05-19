@@ -43,29 +43,27 @@ import java.util.UUID;
 
 public class HttpUploadHandler implements HttpHandler {
 
-	private UUID storeUploadedFile(FileItem fi) {
+	private static class StoredUploadedFile {
+		UUID fileUUID;
+		File file;
+
+		StoredUploadedFile(UUID fileUUID, File file) {
+			this.fileUUID = fileUUID;
+			this.file = file;
+		}
+	}
+
+	private StoredUploadedFile storeUploadedFile(FileItem fi) throws Exception {
 		UUID fileUUID = NavFitManagement.generateNewFileUUID();
-    File file = new File(String.format("%s.%s", fileUUID.toString(), Constants.dbExtension));
-    try {
-    	fi.write(file);
+		File file = Files.createTempFile("navfit99-upload-" + fileUUID.toString() + "-", "." + Constants.dbExtension).toFile();
+		try {
+			fi.write(file);
+		} catch (Exception ex) {
+			Files.deleteIfExists(file.toPath());
+			throw ex;
+		}
 
-/*
-    	File folder = new File("./");
-File[] listOfFiles = folder.listFiles();
-
-    for (int i = 0; i < listOfFiles.length; i++) {
-      if (listOfFiles[i].isFile()) {
-        System.out.println("File " + listOfFiles[i].getName());
-      } else if (listOfFiles[i].isDirectory()) {
-        System.out.println("Directory " + listOfFiles[i].getName());
-      }
-    }
-    */
-
-    } catch (Exception ex) {
-      System.out.println(this.getClass() + "Write File Exception" + ex.getClass() + ": " + ex.getMessage());
-    }
-    return fileUUID;
+		return new StoredUploadedFile(fileUUID, file);
 	}
 
 	public String processAndMakeResponse(HttpExchange t) {
@@ -113,28 +111,29 @@ File[] listOfFiles = folder.listFiles();
           long sizeInBytes = item.getSize();
 
           FileItem fi = item;
-          UUID fileUUID = storeUploadedFile(fi);
+          StoredUploadedFile upload = storeUploadedFile(fi);
+          UUID fileUUID = upload.fileUUID;
 
           //System.out.println("Found uploaded file");
 
-          //If editorID and authToken provided, set editors for NavFit
-          String editorID = null;
-          String authToken = null;
-          if (bodyMap.containsKey(Constants.editorIDKey) && bodyMap.containsKey(Constants.authTokenKey) && bodyMap.get(Constants.editorIDKey).length() > 0 && bodyMap.get(Constants.authTokenKey).length() > 0) {
-            //Store navfit parsed data to Redis
-            editorID = bodyMap.get(Constants.editorIDKey);
-            authToken = bodyMap.get(Constants.authTokenKey);
-            //Set permissions for editor
-            if (!JedisManager.addEditorForNavFitUUID(fileUUID.toString(), editorID, authToken)) {
-              //Abort upload if editor id and authtoken no match
-              return (new JSONResponse(-1, "Invalid editorID and authToken", null, null)).toJSONString();
-            }
-          }
-
-          //Set NavFit data
           try {
+            //If editorID and authToken provided, set editors for NavFit
+            String editorID = null;
+            String authToken = null;
+            if (bodyMap.containsKey(Constants.editorIDKey) && bodyMap.containsKey(Constants.authTokenKey) && bodyMap.get(Constants.editorIDKey).length() > 0 && bodyMap.get(Constants.authTokenKey).length() > 0) {
+              //Store navfit parsed data to Redis
+              editorID = bodyMap.get(Constants.editorIDKey);
+              authToken = bodyMap.get(Constants.authTokenKey);
+              //Set permissions for editor
+              if (!JedisManager.addEditorForNavFitUUID(fileUUID.toString(), editorID, authToken)) {
+                //Abort upload if editor id and authtoken no match
+                return (new JSONResponse(-1, "Invalid editorID and authToken", null, null)).toJSONString();
+              }
+            }
+
+            //Set NavFit data
             //Read NavFit file to object
-            NavFitDatabase uploadedNavFit = new NavFitDatabase(fileUUID.toString());
+            NavFitDatabase uploadedNavFit = new NavFitDatabase(upload.file);
 
             //SET data on database
             JedisManager.setNavFitDataForNavFitUUID(fileUUID.toString(), editorID, authToken, uploadedNavFit, true);
@@ -144,11 +143,7 @@ File[] listOfFiles = folder.listFiles();
             return (new JSONResponse(-1, "Error creating NavFit file. " + ex.getMessage(), null, null)).toJSONString();
           } finally {
             try {
-              NavFitManagement.deleteFile(fileUUID.toString());
-            } catch (NoSuchFileException x) {
-              System.err.format("%s: no such" + " file or directory%n", fileUUID.toString());
-            } catch (DirectoryNotEmptyException x) {
-              System.err.format("%s not empty%n", fileUUID.toString());
+              Files.deleteIfExists(upload.file.toPath());
             } catch (IOException x) {
               // File permission problems are caught here.
               System.err.println(x);
