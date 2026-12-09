@@ -5,6 +5,8 @@ import java.io.*;
 import java.util.*;
 import java.lang.*;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.stream.Collectors;
 import org.json.simple.*;
 
 import java.io.IOException;
@@ -82,85 +84,35 @@ public class HttpExchangeUtilities {
        */
 	}
 
-	private static String decodeRequestBodyFromHttpExchange(HttpExchange t) {
-		InputStream input = t.getRequestBody();
-    StringBuilder stringBuilder = new StringBuilder();
-
-    new BufferedReader(new InputStreamReader(input))
-        .lines()
-        .forEach( (String s) -> stringBuilder.append(s + "\n") );
-
-    String decodedString = null;
-    try {
-    	decodedString = URLDecoder.decode(stringBuilder.toString(), "UTF-8");
-    } catch (UnsupportedEncodingException ex) {
-    	System.out.println("Decode exception " + ex.getMessage());
-    }
-
-    //System.out.println(decodedString);
-    return decodedString;
+	public static Map<String, String> getRequestBodyMapFromHttpExchange(HttpExchange exchange) {
+		BufferedReader body = new BufferedReader(
+				new InputStreamReader(exchange.getRequestBody(), StandardCharsets.UTF_8));
+		return parseFormParameters(body.lines().collect(Collectors.joining("\n")));
 	}
 
-	public static Map<String, String> getRequestBodyMapFromHttpExchange(HttpExchange t) {
-		
-		Map<String, String> bodyMap = new HashMap<String, String>();
+	public static Map<String, String> getRequestURLParamsFromHttpExchange(HttpExchange exchange) {
+		return parseFormParameters(exchange.getRequestURI().getRawQuery());
+	}
 
-		String decodedBody = decodeRequestBodyFromHttpExchange(t);
-
-    for (String bodyKVPair : decodedBody.split("&")) {
-    	int i = 0;
-    	String keyBuf = null;
-    	for (String bodyKVAlternating: bodyKVPair.split("=")) {
-    		if (i % 2 == 0)
-    			keyBuf = bodyKVAlternating.trim();
-    		else
-    			bodyMap.put(keyBuf, bodyKVAlternating.trim());
-
-    		i += 1;
-    	}
-    }
-		
-		/*
-		//Print out Map for debugging
-		for (Map.Entry<String, String> entry : bodyMap.entrySet()) {
-		  String key = entry.getKey();
-		  String value = entry.getValue();
-		  System.out.println(String.format("%s %s", key, value));
+	private static Map<String, String> parseFormParameters(String encoded) {
+		Map<String, String> parameters = new HashMap<>();
+		if (encoded == null || encoded.isEmpty()) {
+			return parameters;
 		}
-		*/
-
-		return bodyMap;
-	}
-
-	public static Map<String, String> getRequestURLParamsFromHttpExchange(HttpExchange t) {
-		
-		Map<String, String> bodyMap = new HashMap<String, String>();
-
-		String decodedBody = t.getRequestURI().getQuery();
-
-    for (String bodyKVPair : decodedBody.split("&")) {
-    	int i = 0;
-    	String keyBuf = null;
-    	for (String bodyKVAlternating: bodyKVPair.split("=")) {
-    		if (i % 2 == 0)
-    			keyBuf = bodyKVAlternating.trim();
-    		else
-    			bodyMap.put(keyBuf, bodyKVAlternating.trim());
-
-    		i += 1;
-    	}
-    }
-		
-		/*
-		//Print out Map for debugging
-		for (Map.Entry<String, String> entry : bodyMap.entrySet()) {
-		  String key = entry.getKey();
-		  String value = entry.getValue();
-		  System.out.println(String.format("%s %s", key, value));
+		try {
+			for (String pair : encoded.split("&")) {
+				int separator = pair.indexOf('=');
+				// Empty optional fields represent omitted credentials on public files.
+				if (separator < 1 || separator == pair.length() - 1) {
+					continue;
+				}
+				String name = URLDecoder.decode(pair.substring(0, separator), "UTF-8");
+				String value = URLDecoder.decode(pair.substring(separator + 1), "UTF-8");
+				parameters.put(name, value);
+			}
+		} catch (UnsupportedEncodingException ex) {
+			throw new AssertionError(ex); // UTF-8 is required on every Java runtime.
 		}
-		*/
-
-		return bodyMap;
+		return parameters;
 	}
-
 }

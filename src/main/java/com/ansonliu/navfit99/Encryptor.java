@@ -28,7 +28,7 @@ public class Encryptor {
             Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5PADDING");
             cipher.init(Cipher.ENCRYPT_MODE, skeySpec, iv);
 
-            byte[] encrypted = cipher.doFinal(value.getBytes());
+            byte[] encrypted = cipher.doFinal(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             /*
             System.out.println("encrypted string: "
                     + Base64.encodeBase64String(encrypted));
@@ -36,10 +36,8 @@ public class Encryptor {
 
             return Base64.encodeBase64String(encrypted);
         } catch (Exception ex) {
-            ex.printStackTrace();
+            throw new IllegalStateException("NAVFIT encryption operation failed", ex);
         }
-
-        return null;
     }
 
     public static String decrypt(String key, String initVector, String encrypted) {
@@ -52,12 +50,10 @@ public class Encryptor {
 
             byte[] original = cipher.doFinal(Base64.decodeBase64(encrypted));
 
-            return new String(original);
+            return new String(original, java.nio.charset.StandardCharsets.UTF_8);
         } catch (Exception ex) {
-            ex.printStackTrace();
+            throw new IllegalStateException("NAVFIT encryption operation failed", ex);
         }
-
-        return null;
     }
 
     public static void main(String[] args) {

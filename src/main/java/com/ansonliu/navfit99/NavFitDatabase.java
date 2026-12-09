@@ -66,7 +66,6 @@ public class NavFitDatabase implements JSONAware {
 		try {
 			obj.writeJSONString(jsonString);
 		} catch (IOException ex) {
-			System.out.println(this.getClass() + "Encode to JSON " + ex.getClass() + ": " + ex.getMessage());
 		}
 		return jsonString.toString();
 	}
@@ -129,58 +128,34 @@ public class NavFitDatabase implements JSONAware {
 		return false;
 	}
 
-	private static void copyFileUsingStream(File source, File dest) throws IOException {
-    InputStream is = null;
-    OutputStream os = null;
-    try {
-        is = new FileInputStream(source);
-        os = new FileOutputStream(dest);
-        byte[] buffer = new byte[1024];
-        int length;
-        while ((length = is.read(buffer)) > 0) {
-            os.write(buffer, 0, length);
-        }
-    } finally {
-        is.close();
-        os.close();
-    }
-}
-
 	public void overwriteFileUUID(String fileUUID) {
+		try {
+			writeTo(new File(fileUUID + "." + Constants.dbExtension).toPath());
+		} catch (IOException | SQLException ex) {
+			throw new IllegalStateException("Could not write NAVFIT database", ex);
+		}
+	}
 
+	void writeTo(Path destination) throws IOException, SQLException {
+		// Keep the private permissions of the caller's temporary file.
+		try (OutputStream out = Files.newOutputStream(destination)) {
+			Files.copy(new File(Constants.nf98aEmptyPath).toPath(), out);
+		}
 		try {
 			Class.forName("net.ucanaccess.jdbc.UcanaccessDriver");
 		} catch (ClassNotFoundException ex) {
-			System.out.println(this.getClass() + " ClassNotFoundException " + ex.getMessage());
+			throw new SQLException("UCanAccess driver unavailable", ex);
 		}
-
-		try {
-			File emptyFile = new File(Constants.nf98aEmptyPath);
-			File navfitFile = new File(String.format("%s.%s",fileUUID,Constants.dbExtension));
-			copyFileUsingStream(emptyFile, navfitFile);
-		} catch (IOException ex) {
-			System.out.println("Copy file failed " + ex.getMessage());
-		}
-
-		try {
-			Connection accessConn;
-			accessConn = DriverManager.getConnection(String.format("jdbc:ucanaccess://%s.%s;immediatelyReleaseResources=true", fileUUID, Constants.dbExtension));
-
-			//System.out.println(folders.size());
-
+		String url = "jdbc:ucanaccess://" + destination.toAbsolutePath() + ";immediatelyReleaseResources=true";
+		try (Connection connection = DriverManager.getConnection(url)) {
+			connection.setAutoCommit(false);
 			for (Folder folder : folders) {
-				folder.saveInSQL(accessConn);
+				folder.saveInSQL(connection);
 			}
-
 			for (EvalFitRep report : reports) {
-				report.saveInSQL(accessConn);
+				report.saveInSQL(connection);
 			}
-
-			accessConn.commit();
-			accessConn.close();
-
-		} catch (SQLException ex) {
-			System.out.println(this.getClass() + "Run SQL statement SQLException " + ex.getMessage());
+			connection.commit();
 		}
 	}
 
@@ -188,7 +163,6 @@ public class NavFitDatabase implements JSONAware {
 		try {
 			Class.forName("net.ucanaccess.jdbc.UcanaccessDriver");
 		} catch (ClassNotFoundException ex) {
-			System.out.println(this.getClass() + " ClassNotFoundException " + ex.getMessage());
 			throw new NavFit99FatalException("UCanAccessDriver not found.");
 		}
 
@@ -216,9 +190,12 @@ public class NavFitDatabase implements JSONAware {
 			st.close();
 			accessConn.close();
 		} catch (SQLException ex) {
-			System.out.println(this.getClass() + " loadFromDBFile Run SQL statement SQLException " + ex.getMessage());
 			throw new NavFit99FatalException("Error running SQL statement.");
 		}
+	}
+
+	NavFitDatabase(Path path) throws NavFit99FatalException {
+		loadFromDBFile(path.toString());
 	}
 
 	public NavFitDatabase(String fileUUID) throws NavFit99FatalException {
@@ -249,7 +226,6 @@ public class NavFitDatabase implements JSONAware {
 		try {
 			loadFromDBFile(Constants.nf98aEmptyPath);
 		} catch (Exception ex) {
-			System.out.println(ex.getMessage());
 		}
 	}
 

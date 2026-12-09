@@ -1,320 +1,132 @@
 package com.ansonliu.navfit99;
 
-import java.sql.*;
-import java.io.*;
-import java.util.*;
-import java.lang.*;
-import java.net.*;
-import java.security.*;
-import java.nio.charset.*;
-import org.json.simple.*;
+import redis.clients.jedis.Jedis;
+import redis.clients.jedis.JedisPool;
+import redis.clients.jedis.JedisPoolConfig;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
-import net.ucanaccess.converters.TypesMap.AccessType;
-import net.ucanaccess.ext.FunctionType;
-import net.ucanaccess.jdbc.UcanaccessConnection;
-import net.ucanaccess.jdbc.UcanaccessDriver;
+public final class JedisManager {
+    private static final String FILE_SCRIPT = script("/navfit-file.lua");
+    private static final String LIST_SCRIPT = script("/navfit-list.lua");
+    private static final JedisPool pool = new JedisPool(new JedisPoolConfig(), redisURI());
 
-import org.apache.commons.codec.binary.Base64;
+    private static URI redisURI() {
+        try {
+            return URI.create(System.getenv("REDIS_URL"));
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException("Invalid Redis configuration");
+        }
+    }
 
+    private static String script(String path) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                JedisManager.class.getResourceAsStream(path), StandardCharsets.UTF_8))) {
+            return reader.lines().collect(Collectors.joining("\n"));
+        } catch (Exception ex) {
+            throw new IllegalStateException("Could not load Redis script", ex);
+        }
+    }
 
-import java.io.IOException;
-import java.io.OutputStream;
+    static Session resolveSession(String token) {
+        String key;
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
+            key = "session:" + Base64.getEncoder().encodeToString(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new AssertionError(ex);
+        }
+        try (Jedis jedis = pool.getResource()) {
+            List<String> fields = jedis.hmget(key, "dodId", "commonName");
+            String dodId = fields.get(0);
+            String commonName = fields.get(1);
+            if (dodId == null || !dodId.matches("[0-9]{10}") || commonName == null || commonName.trim().isEmpty()) {
+                throw new Api.Error(401);
+            }
+            return new Session(key, dodId, commonName);
+        }
+    }
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpHandler;
-import com.sun.net.httpserver.HttpServer;
+    static List<String> list(Session actor) {
+        try (Jedis jedis = pool.getResource()) {
+            List<?> result = checked(jedis.eval(LIST_SCRIPT,
+                    Arrays.asList(actor.redisKey, "editor:" + actor.dodId + ":files"),
+                    Collections.singletonList(actor.dodId)));
+            List<String> files = new ArrayList<>();
+            for (int i = 1; i < result.size(); i++) {
+                files.add((String) result.get(i));
+            }
+            return files;
+        }
+    }
 
-import redis.clients.jedis.*;
+    static String create(NavFitDatabase database, Session actor) {
+        String id = UUID.randomUUID().toString();
+        file("create", id, actor, encrypt(id, database), "");
+        return id;
+    }
 
-public class JedisManager {
-	private static JedisPool pool;
-	static {
-		JedisPoolConfig config = new JedisPoolConfig();
-		URI redisConnectionURI = null;
-		try {
-			redisConnectionURI = new URI(System.getenv("REDIS_URL"));
-		} catch (URISyntaxException ex) {
-			System.out.println("Creating URI for redis exception: " + ex.getMessage());
-			ex.printStackTrace();
-		}
-		if (redisConnectionURI != null) {
-			System.out.println(String.format("URL %s", redisConnectionURI));
-			pool = new JedisPool(config, redisConnectionURI);
-			System.out.println("Created redis connection pool.");
-			try {
-				pool.getResource().close();
-			} catch (Exception ex) {
-				System.out.println("Getting pool resource error " + ex.getMessage());
-			}
-		} else {
-			System.out.println("redisConnectionURI is null");
-		}
-	}
+    static String readCiphertext(String id, Session actor) {
+        return (String) file("read", id, actor, "", "").get(1);
+    }
 
-	//private static String allNavFitPrefix = "allNavFits";
+    static NavFitDatabase open(String id, String ciphertext) {
+        String json = Encryptor.decrypt(encryptionKey(), Encryptor.padTrimString(id, 16), ciphertext);
+        if (json == null) throw new IllegalStateException("Cannot read stored NAVFIT");
+        return NavFitManagement.getNavFitDatabaseFromString(json);
+    }
 
-	private static String navfitPrefix = "navfit";
-	private static String navfitDataPrefix = "data";
-	private static String navfitEditorPrefix = "editors";
+    static void save(String id, Session actor, String original, NavFitDatabase database) {
+        file("save", id, actor, encrypt(id, database), original);
+    }
 
-	private static String editorPrefix = "editor";
-	private static String editorAuthTokenPrefix = "tokens";
-	private static String editorNavFitPrefix = "navfits";
+    static void delete(String id, Session actor) {
+        file("delete", id, actor, "", "");
+    }
 
-	public static boolean checkNavFitUUIDExists(String navfitUUID) {
-		try (Jedis jedis = pool.getResource()) {
-			String navfitDataKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitDataPrefix);
+    static void removeEditor(String id, Session actor, String editor) {
+        if (!editor.matches("[0-9]{10}")) throw new Api.Error(400);
+        file("removeEditor", id, actor, editor, "");
+    }
 
-		  return jedis.exists(navfitDataKey);
-		}	
-	}
+    private static String encryptionKey() {
+        String key = System.getenv("NAVFIT_AES_KEY");
+        if (key == null || key.isEmpty()) throw new IllegalStateException("Missing file encryption key");
+        return Encryptor.padTrimString(key, 16);
+    }
 
-	private static void setExpirationForEditorID(String editorID, Jedis jedis) {
-		String editorTokenKey = String.format("%s:%s:%s", editorPrefix, editorID, editorAuthTokenPrefix);
+    private static String encrypt(String id, NavFitDatabase database) {
+        String data = Encryptor.encrypt(encryptionKey(), Encryptor.padTrimString(id, 16), database.toJSONString());
+        if (data == null) throw new IllegalStateException("Cannot encrypt NAVFIT");
+        return data;
+    }
 
-		jedis.expire(editorID, 60*60*24*7);
-	}
+    private static List<?> file(String op, String id, Session actor, String payload, String original) {
+        if (id == null || !id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+            throw new Api.Error(400);
+        }
+        try (Jedis jedis = pool.getResource()) {
+            return checked(jedis.eval(FILE_SCRIPT,
+                    Arrays.asList("file:" + id, actor == null ? "session:anonymous" : actor.redisKey),
+                    Arrays.asList(op, actor == null ? "" : actor.dodId, id, payload, original)));
+        }
+    }
 
-	private static boolean authenticateEditorIDForAuthToken(String editorID, String authToken, Jedis jedis) {
-		String editorTokenKey = String.format("%s:%s:%s", editorPrefix, editorID, editorAuthTokenPrefix);
-
-		String authTokenDigestEncoded = authToken;
-		try {
-			MessageDigest digest = MessageDigest.getInstance("SHA-256");
-			System.out.println("test");
-			authTokenDigestEncoded = Base64.encodeBase64String(digest.digest(authToken.getBytes(StandardCharsets.UTF_8)));
-			System.out.println("test");
-		} catch (NoSuchAlgorithmException ex) {
-			System.out.println("Using SHA-256 error" + ex.getMessage());
-		}
-
-		System.out.println(authTokenDigestEncoded);
-		boolean reply = jedis.sismember(editorTokenKey, authTokenDigestEncoded);
-
-
-		//extend all auth token expirations for editorID
-		if (reply) {
-			setExpirationForEditorID(editorID, jedis);
-		}
-
-		return reply;
-	}
-
-	/*
-	public static boolean authenticateEditorIDForAuthToken(String editorID, String authToken) {
-		try (Jedis jedis = pool.getResource()) {
-			return authenticateEditorIDForAuthToken(editorID, authToken, jedis);
-		}
-	}
-	*/
-
-	//Check user authenticity -> If navfit is public -> If user is editor for navfit
-	private static boolean authenticateEditorIDAndAuthTokenForNavFitUUID(String editorID, String authToken, String navfitUUID, Jedis jedis) {
-		String navfitDataKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitDataPrefix);
-		String navfitEditorKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitEditorPrefix);
-
-		if (editorID != null && authToken != null) {
-			if (authenticateEditorIDForAuthToken(editorID, authToken, jedis)) {
-				if (jedis.exists(navfitEditorKey)) { //check if navfit has editor list
-					return jedis.sismember(navfitEditorKey, editorID);
-				} else {
-					return true; //return true if no editor list exists for existing navfit, navfit is public
-				}
-			} 
-		} else { //user no supply editorID or authToken
-			if (jedis.exists(navfitEditorKey)) { //check if navfit has editor list
-				return false;
-			} else {
-				return true; //return true if no editor list exists for existing navfit, navfit is public
-			}
-		}
-		return false;
-	}
-
-	public static Set<String> getNavFitListForEditorID(String editorID, String authToken) {
-		try (Jedis jedis = pool.getResource()) {
-			if (authenticateEditorIDForAuthToken(editorID, authToken, jedis)) {
-				String editorNavFitsKey = String.format("%s:%s:%s", editorPrefix, editorID, editorNavFitPrefix);
-
-				System.out.println(editorNavFitsKey);
-				Set<String> navfitsList = jedis.smembers(editorNavFitsKey);
-
-				//Find expired navfits
-				Set<String> expiredNavfits = new HashSet<String>();
-				for (String navfitUUID : navfitsList) {
-					String navfitDataKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitDataPrefix);
-
-					if (jedis.exists(navfitDataKey) == false) {
-						jedis.srem(editorNavFitsKey, navfitUUID);
-						//Add to set no.2 to be removed from set no.1 later because removing it while iterating the same set will cause problems
-						expiredNavfits.add(navfitUUID);
-						System.out.println(navfitUUID + " not exist");
-					} else {
-						System.out.println(navfitUUID + " exist");
-					}
-				}
-				for (String navfitUUID : expiredNavfits) {
-					navfitsList.remove(navfitUUID);
-				}
-
-				System.out.println(navfitsList);
-				return navfitsList;
-			} else {
-				return null;
-			}
-		}
-	}
-
-	public static boolean getEditorListForNavFitUUID(String navfitUUID, String editorID, String authToken) {
-		try (Jedis jedis = pool.getResource()) {
-			//authenticate provided editorID and authToken
-			if (authenticateEditorIDForAuthToken(editorID, authToken, jedis)) {
-				addEditorForNavFitUUID(navfitUUID, editorID, jedis);
-				return true;
-			} else {
-				return false;
-			}
-		}
-	}
-
-	private static void addEditorForNavFitUUID(String navfitUUID, String editorID, Jedis jedis) {
-		String navfitEditorKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitEditorPrefix);
-
-		String editorNavFitsKey = String.format("%s:%s:%s", editorPrefix, editorID, editorNavFitPrefix);
-
-		Long reply = jedis.sadd(navfitEditorKey, editorID);	
-
-		//add navfituuid to editor:XXX:navfits key
-		jedis.sadd(editorNavFitsKey, navfitUUID);	
-	}
-
-	//Add editor to NavFit WITHOUT checking if editor is on editors list for NavFit
-	public static boolean addEditorForNavFitUUID(String navfitUUID, String editorID, String authToken) {
-		System.out.println(editorID + ":" + authToken);
-
-		try (Jedis jedis = pool.getResource()) {
-			//authenticate provided editorID and authToken
-			if (authenticateEditorIDForAuthToken(editorID, authToken, jedis)) {
-				addEditorForNavFitUUID(navfitUUID, editorID, jedis);
-				return true;
-			} else {
-				return false;
-			}
-		}
-	}
-
-	//Add addedEditorID to NavFit after checking if existingEditorID has access to NavFit
-	public static boolean addEditorForNavFitUUID(String navfitUUID, String addedEditorID, String existingEditorID, String authToken) {
-		try (Jedis jedis = pool.getResource()) {
-		  //authenticate provided editorID and authToken
-		  if (authenticateEditorIDAndAuthTokenForNavFitUUID(existingEditorID, authToken, navfitUUID, jedis)) {
-		  	addEditorForNavFitUUID(navfitUUID, addedEditorID, jedis);
-		  	return true;
-			} else {
-				return false;
-			}
-		}
-	}
-
-	private static void removeEditorForNavFitUUID(String navfitUUID, String editorID, Jedis jedis) {
-	  String navfitEditorKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitEditorPrefix);
-
-	  String editorNavFitsKey = String.format("%s:%s:%s", editorPrefix, editorID, editorNavFitPrefix);
-
-		Long reply = jedis.srem(navfitEditorKey, editorID); 
-
-		//add navfituuid to editor:XXX:navfits key
-		jedis.srem(editorNavFitsKey, navfitUUID);	
-	}
-
-	public static void removeEditorForNavFitUUID(String navfitUUID, String removedEditorID, String existingEditorID, String authToken) {
-		try (Jedis jedis = pool.getResource()) {
-			//authenticate provided editorID and authToken
-		  if (authenticateEditorIDAndAuthTokenForNavFitUUID(existingEditorID, authToken, navfitUUID, jedis)) {
-		  	removeEditorForNavFitUUID(navfitUUID, removedEditorID, jedis);
-		  }
-		}		  
-	}
-
-	private static String getNavFitDataForNavFitUUID(String navfitUUID, Jedis jedis) throws Exception {
-		String navfitDataKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitDataPrefix);
-
-		String reply = jedis.get(navfitDataKey);
-
-		String aesOutput = Encryptor.decrypt(Encryptor.padTrimString(System.getenv("NAVFIT_AES_KEY"), 16), Encryptor.padTrimString(navfitUUID, 16), reply);
-		//String aesOutput = reply;
-
-		return aesOutput;
-	}
-
-	public static String getNavFitDataForNavFitUUID(String navfitUUID, String editorID, String authToken) throws Exception {
-		try (Jedis jedis = pool.getResource()) {	
-
-		  String navfitEditorKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitEditorPrefix);
-
-	  	if (authenticateEditorIDAndAuthTokenForNavFitUUID(editorID, authToken, navfitUUID, jedis)) {
-	  		return getNavFitDataForNavFitUUID(navfitUUID, jedis);
-	  	} else {
-	  		throw new Exception(String.format("Invalid editorID and authToken supplied. OR NAVFIT does not exist. OR You are not on the editor list for this NAVFIT."));
-	  	}
-		}
-	}
-
-	private static void setNavFitDataForNavFitUUID(String navfitUUID, NavFitDatabase navfitObj, boolean expire, Jedis jedis) throws Exception {
-		String navfitDataKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitDataPrefix);
-		String navfitEditorKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitEditorPrefix);
-
-		String navfitJSONString = navfitObj.toJSONString();
-
-		String aesOutput = Encryptor.encrypt(Encryptor.padTrimString(System.getenv("NAVFIT_AES_KEY"), 16), Encryptor.padTrimString(navfitUUID, 16), navfitJSONString);
-		//String aesOutput = navfitJSONString;
-
-		String reply;
-	  if (expire) {
-	  	reply = jedis.setex(navfitDataKey, 60*60*24*7, aesOutput);
-	  	if (reply.equals("OK"))
-	  		jedis.expire(navfitEditorKey, 60*60*24*7);
-	  } else {
-	  	reply = jedis.set(navfitDataKey, aesOutput);
-	  }
-
-	  if (!reply.equals("OK")) {
-	  	throw new Exception(String.format("SET key %s failed with reply %S", navfitDataKey, reply));
-	  }
-	}
-
-	public static void setNavFitDataForNavFitUUID(String navfitUUID, String editorID, String authToken, NavFitDatabase navfitObj, boolean expire) throws Exception {
-		try (Jedis jedis = pool.getResource()) {		  
-		  
-		  String navfitEditorKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitEditorPrefix);
-
-		  if (authenticateEditorIDAndAuthTokenForNavFitUUID(editorID, authToken, navfitUUID, jedis)) {
-	  		setNavFitDataForNavFitUUID(navfitUUID, navfitObj, expire, jedis);
-	  	} else {
-	  		throw new Exception(String.format("SET uuid %s has editor list. Invalid editorID and authToken supplied.", navfitUUID));
-	  	}
-		}
-	}
-
-	private static void removeNavFitDataForNavFitUUID(String navfitUUID, Jedis jedis) throws Exception {
-		String navfitDataKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitDataPrefix);
-		String navfitEditorKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitEditorPrefix);
-
-		Long reply = jedis.del(navfitDataKey, navfitEditorKey);
-
-		System.out.println(navfitDataKey);
-		System.out.println(reply);
-	}
-
-	public static void removeNavFitDataForNavFitUUID(String navfitUUID, String editorID, String authToken) throws Exception {
-		try (Jedis jedis = pool.getResource()) {		  
-		  String navfitEditorKey = String.format("%s:%s:%s", navfitPrefix, navfitUUID, navfitEditorPrefix);
-
-		  if (authenticateEditorIDAndAuthTokenForNavFitUUID(editorID, authToken, navfitUUID, jedis)) {
-	  		removeNavFitDataForNavFitUUID(navfitUUID, jedis);
-	  	} else {
-	  		throw new Exception(String.format("DEL uuid %s has editor list. Invalid editorID and authToken supplied.", navfitUUID));
-	  	}
-		}
-	}
+    private static List<?> checked(Object reply) {
+        List<?> result = (List<?>) reply;
+        int status = ((Number) result.get(0)).intValue();
+        if (status != 200) throw new Api.Error(status);
+        return result;
+    }
 }

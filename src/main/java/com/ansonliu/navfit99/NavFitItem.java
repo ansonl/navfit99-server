@@ -24,7 +24,6 @@ public class NavFitItem implements JSONAware {
 		    	fixedMap.put(key, value);
 		    }
 		  } catch (ClassNotFoundException ex) {
-		  	System.out.println(this.getClass() + "Get Java Date class exception." + ex.getClass() + ": " + ex.getMessage());
 		  }
 		} 
 		return fixedMap;
@@ -38,85 +37,29 @@ public class NavFitItem implements JSONAware {
 		try {
 			obj.writeJSONString(jsonString);
 		} catch (IOException ex) {
-			System.out.println(this.getClass() + "Encode to JSON " + ex.getClass() + ": " + ex.getMessage());
 		}
 		return jsonString.toString();
 	}
 
-	public void insertItemIntoDB(Connection accessConn, String tableName, String[] keyNames) {
-		StringBuilder keyListSQL = new StringBuilder();
-		keyListSQL.append("(");
-
-		StringBuilder valueListSQL = new StringBuilder();
-		valueListSQL.append("(");
-
-		StringBuilder valueListPreparedSQL = new StringBuilder();
-		valueListPreparedSQL.append("(");
-
-		int columnsToUpdate = 0;
-
-		for (String key : keyNames) {	
-
-			//System.out.println(key + key.getClass());
-			//System.out.println(this.valueMap.get(key));
-
-			//System.out.println(keyListSQL.toString());
-			//System.out.println(valueListSQL.toString());
-
-			if (this.valueMap.containsKey(key) && this.valueMap.get(key) != null ) {
-
-				keyListSQL.append("[" + key + "]");
-				keyListSQL.append(",");
-
-				if (this.valueMap.get(key) instanceof String) {
-					valueListSQL.append("'");
-				}
-				valueListSQL.append(this.valueMap.get(key).toString());
-				valueListPreparedSQL.append("?");
-				if (this.valueMap.get(key) instanceof String) {
-					valueListSQL.append("'");
-				}
-				valueListSQL.append(",");
-				valueListPreparedSQL.append(",");
-			} else {
-				//System.out.println("Missing keys in valuemap");
+	public void insertItemIntoDB(Connection connection, String tableName, String[] columnNames) throws SQLException {
+		StringJoiner columns = new StringJoiner(", ");
+		StringJoiner placeholders = new StringJoiner(", ");
+		List<Object> values = new ArrayList<>();
+		for (String column : columnNames) {
+			Object value = valueMap.get(column);
+			if (value != null) {
+				columns.add("[" + column + "]");
+				placeholders.add("?");
+				values.add(value);
 			}
 		}
-		keyListSQL.deleteCharAt(keyListSQL.length()-1);
-		keyListSQL.append(")");
 
-		valueListSQL.deleteCharAt(valueListSQL.length()-1);
-		valueListSQL.append(")");
-
-		valueListPreparedSQL.deleteCharAt(valueListPreparedSQL.length()-1);
-		valueListPreparedSQL.append(")");
-
-		//System.out.println(keyListSQL.toString() + valueListPreparedSQL.toString() + valueListSQL.toString());
-
-		try {
-			String preparedQuery = "INSERT INTO " + tableName + " " + keyListSQL.toString() + " VALUES " + valueListPreparedSQL.toString();
-			//System.out.println(preparedQuery);
-			PreparedStatement pst = accessConn.prepareStatement(preparedQuery);
-
-			int paramNum = 0;
-			for (String key : keyNames) {	
-				if (this.valueMap.containsKey(key) && this.valueMap.get(key) != null ) {
-					paramNum += 1;
-					pst.setObject(paramNum, this.valueMap.get(key));
-				}
+		String sql = "INSERT INTO [" + tableName + "] (" + columns + ") VALUES (" + placeholders + ")";
+		try (PreparedStatement statement = connection.prepareStatement(sql)) {
+			for (int i = 0; i < values.size(); i++) {
+				statement.setObject(i + 1, values.get(i));
 			}
-			pst.execute();
-
-
-			/*
-			Statement st = accessConn.createStatement();
-			String query = "INSERT INTO " + tableName + " " + keyListSQL.toString() + " VALUES " + valueListSQL.toString();
-			System.out.println(query);
-			st.execute(query);
-			st.close();
-			*/
-		} catch (SQLException ex) {
-			System.out.println(this.getClass() + "Run SQL statement SQLException " + ex.getMessage());
+			statement.executeUpdate();
 		}
 	}
 
@@ -131,8 +74,6 @@ public class NavFitItem implements JSONAware {
 				targetObject = rs.getObject(targetColumnName);
 			} catch (SQLException ex) {
 				targetObject = null;
-
-				System.out.println("Decode ResultSet to Object SQLException: " + ex.getMessage());
 			}
 			this.valueMap.put(targetColumnName, targetObject);
 		}

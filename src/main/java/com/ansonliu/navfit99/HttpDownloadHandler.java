@@ -1,95 +1,56 @@
 package com.ansonliu.navfit99;
 
-import java.lang.*;
-import java.io.*;
-import java.util.*;
-import java.sql.*;
-import java.net.*;
+import com.sun.net.httpserver.HttpExchange;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpHandler;
-import com.sun.net.httpserver.HttpServer;
 
-//https://stackoverflow.com/questions/15902662/how-to-serve-static-content-using-suns-simple-httpserver
-
-public class HttpDownloadHandler implements HttpHandler {
-
-	public String processAndMakeResponse(HttpExchange t) {
-		//Decode request body
-    Map<String, String> bodyMap = HttpExchangeUtilities.getRequestBodyMapFromHttpExchange(t);
-
-    Map<String, String> getParamMap = HttpExchangeUtilities.getRequestURLParamsFromHttpExchange(t);
-
-    for (String key : getParamMap.keySet()) {
-    	bodyMap.put(key, getParamMap.get(key));
+public class HttpDownloadHandler implements Api.Endpoint {
+    @Override
+    public void handle(HttpExchange exchange, Session session) throws IOException {
+        String id = HttpExchangeUtilities.getRequestURLParamsFromHttpExchange(exchange).get(Constants.fileUUIDKey);
+        String ciphertext = JedisManager.readCiphertext(id, session);
+        sendDownload(exchange, JedisManager.open(id, ciphertext));
     }
 
-    //Get fileUUID
-    String fileUUID = null;
-    if (bodyMap.containsKey(Constants.fileUUIDKey)) {
-      fileUUID = bodyMap.get(Constants.fileUUIDKey);
-      //Strip query to prevent directory walk
-			fileUUID = fileUUID.replaceAll("[\\.\\\\\\/]", "");
+    static void sendDownload(HttpExchange exchange, NavFitDatabase database) throws IOException {
+        Path tempFile = null;
+        try {
+            long size;
+            try {
+                tempFile = Files.createTempFile("navfit-export-", "." + Constants.dbExtension);
+                database.writeTo(tempFile);
+                size = Files.size(tempFile);
+            } catch (IOException | SQLException ex) {
+                sendError(exchange, "Could not create the NAVFIT database for download.");
+                return;
+            }
 
-			//Check if navfit exists
-			if (!JedisManager.checkNavFitUUIDExists(fileUUID)) {
-				return (new JSONResponse(-1, "NAVFIT does not exist.", null, null)).toJSONString();
-			}
-
-    } else { //Missing fileUUID
-    	return (new JSONResponse(-1, "Missing " + Constants.fileUUIDKey + "  query parameter.", null, null)).toJSONString();
+            exchange.getResponseHeaders().set("Content-Type", "application/msaccess");
+            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"NAVFIT.accdb\"");
+            exchange.sendResponseHeaders(200, size);
+            try (OutputStream body = exchange.getResponseBody()) {
+                Files.copy(tempFile, body);
+            }
+        } finally {
+            if (tempFile != null) {
+                Files.deleteIfExists(tempFile);
+            }
+        }
     }
 
-    //If editorID and authToken provided
-    String editorID = null;
-    String authToken = null;
-    if (bodyMap.containsKey(Constants.editorIDKey) && bodyMap.containsKey(Constants.authTokenKey)) {
-      //Store navfit parsed data to Redis
-      editorID = bodyMap.get(Constants.editorIDKey);
-      authToken = bodyMap.get(Constants.authTokenKey);
+    private static void sendError(HttpExchange exchange, String message) throws IOException {
+        String json = new JSONResponse(-1, message, null, null).toJSONString();
+        byte[] response = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        exchange.sendResponseHeaders(200, response.length);
+        try (OutputStream body = exchange.getResponseBody()) {
+            body.write(response);
+        }
     }
-
-    try {
-    	NavFitDatabase tmp = NavFitManagement.getNavFitDatabaseFromString(JedisManager.getNavFitDataForNavFitUUID(fileUUID, editorID, authToken));
-    	tmp.overwriteFileUUID(fileUUID);
-
-    	File navfitFile = new File(String.format("%s.%s",fileUUID,Constants.dbExtension));
-    	FileInputStream fs = new FileInputStream(navfitFile);
-	    ByteArrayOutputStream outputBuffer = new ByteArrayOutputStream();
-	    int b;
-	    while ((b = fs.read()) >= 0) {
-	      outputBuffer.write(b);
-	    }
-	    fs.close();
-
-	    //Write directly to response object, don't convert to string, return null for this function
-	    t.getResponseHeaders().add("Content-type", "application/msaccess");
-	    t.sendResponseHeaders(200, outputBuffer.size());
-	    t.getResponseBody().write(outputBuffer.toByteArray());
-	    t.getResponseBody().close();
-	    return null;   
-
-    } catch (Exception ex) {
-    	return (new JSONResponse(-1, ex.getMessage(), null, null)).toJSONString();
-    }
-	}
-
-  @Override
-  public void handle(HttpExchange t) throws IOException {
-		String response = processAndMakeResponse(t);
-		if (response == null) {
-			return;
-		} else {
-			t.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
-			t.getResponseHeaders().add("Content-type", "application/json");
-	    t.sendResponseHeaders(200, response.length());
-
-			t.getResponseBody().write(response.getBytes());
-	    t.getResponseBody().close();
-		}
-	}
 }

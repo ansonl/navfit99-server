@@ -1,3 +1,7 @@
+# Test
+# switch to dockerfile dir
+# docker build -t navfit99 .
+
 FROM amazoncorretto:8-alpine-jdk AS builder
 
 # Install Maven
@@ -19,5 +23,7 @@ COPY reference/*.accdb ./reference/
 # Switch to non-root user
 USER 1000:1000
 WORKDIR /app
+
+ENV PORT=4000
 
 CMD ["java", "-jar", "/app/navfit99-server-1.0-jar-with-dependencies.jar"]
