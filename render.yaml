@@ -7,7 +7,7 @@ services:
     plan: free # optional; defaults to starter
     region: ohio
     numInstances: 1
-    healthCheckPath: /editor
+    healthCheckPath: /uptime
     envVars:
       - key: NAVFIT_AES_KEY
         sync: false

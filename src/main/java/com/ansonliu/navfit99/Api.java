@@ -4,9 +4,11 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.json.simple.JSONObject;
 import redis.clients.jedis.exceptions.JedisException;
 
@@ -23,6 +25,16 @@ final class Api {
     }
 
     static HttpHandler route(String path, String method, boolean loginRequired, Endpoint handler) {
+        return route(path, method, exchange -> {
+            String token = bearerToken(exchange.getRequestHeaders().get("Authorization"));
+            if (token == null && loginRequired) throw new Error(401);
+            Session session = token == null ? null : JedisManager.resolveSession(token);
+            rejectLegacyCredentials(HttpExchangeUtilities.getRequestURLParamsFromHttpExchange(exchange), session);
+            handler.handle(exchange, session);
+        });
+    }
+
+    static HttpHandler route(String path, String method, HttpHandler handler) {
         return exchange -> {
             try {
                 exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
@@ -38,11 +50,7 @@ final class Api {
                     exchange.getResponseHeaders().set("Allow", method + ", OPTIONS");
                     throw new Error(405);
                 }
-                String token = bearerToken(exchange.getRequestHeaders().get("Authorization"));
-                if (token == null && loginRequired) throw new Error(401);
-                Session session = token == null ? null : JedisManager.resolveSession(token);
-                rejectLegacyCredentials(HttpExchangeUtilities.getRequestURLParamsFromHttpExchange(exchange), session);
-                handler.handle(exchange, session);
+                handler.handle(exchange);
             } catch (Error error) {
                 if (error.status == 401) exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
                 json(exchange, error.status, failure(message(error.status)));
@@ -99,6 +107,11 @@ final class Api {
         json(exchange, 200, new JSONResponse(0, message, data, null).toJSONString());
     }
 
+    static void uptime(HttpExchange exchange) throws IOException {
+        long seconds = TimeUnit.MILLISECONDS.toSeconds(ManagementFactory.getRuntimeMXBean().getUptime());
+        send(exchange, 200, "text/plain", Long.toString(seconds));
+    }
+
     static void me(HttpExchange exchange, Session session) throws IOException {
         JSONObject profile = new JSONObject();
         profile.put("dodId", session.dodId);
@@ -107,8 +120,12 @@ final class Api {
     }
 
     static void json(HttpExchange exchange, int status, String json) throws IOException {
-        byte[] response = json.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        send(exchange, status, "application/json", json);
+    }
+
+    private static void send(HttpExchange exchange, int status, String contentType, String text) throws IOException {
+        byte[] response = text.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", contentType + "; charset=utf-8");
         exchange.sendResponseHeaders(status, response.length);
         try (OutputStream body = exchange.getResponseBody()) {
             body.write(response);

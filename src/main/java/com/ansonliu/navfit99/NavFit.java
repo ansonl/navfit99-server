@@ -7,6 +7,7 @@ import java.net.InetSocketAddress;
 public class NavFit {
     public static void main(String[] args) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(Integer.parseInt(System.getenv("PORT"))), 0);
+        server.createContext("/uptime", Api.route("/uptime", "GET", Api::uptime));
         server.createContext("/me", Api.route("/me", "GET", true, Api::me));
         server.createContext("/editor", Api.route("/editor", "POST", true, new HttpEditorHandler()));
         server.createContext("/newFile", Api.route("/newFile", "POST", false, new HttpNewFileHandler()));
