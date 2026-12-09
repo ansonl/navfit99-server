@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -59,7 +60,7 @@ public class HttpDownloadHandlerTest {
                 }
             };
             try {
-                HttpDownloadHandler.sendDownload(exchange, database);
+                HttpDownloadHandler.sendDownload(exchange, name, database);
             } finally {
                 exchange.close();
                 finished.countDown();
@@ -68,14 +69,16 @@ public class HttpDownloadHandlerTest {
         server.start();
         try {
             int port = server.getAddress().getPort();
-            Future<String> one = clients.submit(() -> request(port, "one", true));
-            Future<String> two = clients.submit(() -> request(port, "two", true));
-            assertEquals("one", one.get(15, TimeUnit.SECONDS));
-            assertEquals("two", two.get(15, TimeUnit.SECONDS));
+            String firstId = UUID.randomUUID().toString();
+            String secondId = UUID.randomUUID().toString();
+            Future<String> one = clients.submit(() -> request(port, firstId, true));
+            Future<String> two = clients.submit(() -> request(port, secondId, true));
+            assertEquals(firstId, one.get(15, TimeUnit.SECONDS));
+            assertEquals(secondId, two.get(15, TimeUnit.SECONDS));
             JSONObject error = (JSONObject) JSONValue.parse(request(port, "partial", false));
             assertEquals(-1L, error.get("Status"));
             assertTrue(finished.await(10, TimeUnit.SECONDS));
-            assertNotEquals(files.get("one"), files.get("two"));
+            assertNotEquals(files.get(firstId), files.get(secondId));
             for (Path path : files.values()) {
                 assertFalse("Expected the temporary export to be deleted", Files.exists(path));
             }
@@ -94,7 +97,7 @@ public class HttpDownloadHandlerTest {
             assertEquals(200, connection.getResponseCode());
             if (attachment) {
                 assertEquals("application/msaccess", connection.getContentType());
-                assertEquals("attachment; filename=\"NAVFIT.accdb\"", connection.getHeaderField("Content-Disposition"));
+                assertEquals("attachment; filename=\"" + name + ".accdb\"", connection.getHeaderField("Content-Disposition"));
                 assertEquals(name.length(), connection.getContentLength());
             } else {
                 assertTrue(connection.getContentType().startsWith("application/json"));
