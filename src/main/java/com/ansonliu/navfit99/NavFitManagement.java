@@ -4,7 +4,7 @@ import org.json.simple.JSONObject;
 import org.json.simple.JSONValue;
 
 public class NavFitManagement {
-    private static JSONObject parseObject(String data) {
+    static JSONObject parseObject(String data) {
         Object parsed = data == null ? null : JSONValue.parse(data);
         if (!(parsed instanceof JSONObject)) throw new Api.Error(400);
         return (JSONObject) parsed;

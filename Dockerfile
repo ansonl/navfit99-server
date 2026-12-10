@@ -10,6 +10,7 @@ WORKDIR /app
 
 COPY pom.xml .
 COPY src ./src
+COPY reference/*.accdb ./reference/
 RUN mvn clean install
 
 FROM amazoncorretto:8-alpine-jre AS runner
@@ -25,5 +26,7 @@ USER 1000:1000
 WORKDIR /app
 
 ENV PORT=4000
+ENV REDIS_URL=""
+ENV NAVFIT_AES_KEY=""
 
 CMD ["java", "-jar", "/app/navfit99-server-1.0-jar-with-dependencies.jar"]

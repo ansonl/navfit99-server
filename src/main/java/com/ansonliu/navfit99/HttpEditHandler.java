@@ -17,13 +17,15 @@ public class HttpEditHandler implements Api.Endpoint {
             return;
         }
         String original = JedisManager.readCiphertext(id, session);
+        String baseDigest = fields.get("baseDigest");
+        if (baseDigest != null && !baseDigest.equals(JedisManager.digest(original))) throw new Api.Error(409);
         NavFitDatabase database = JedisManager.open(id, original);
         String data = fields.get(Constants.newDatakey);
         boolean changed;
         switch (scope) {
             case 0:
                 if (operation != 2) throw new Api.Error(400);
-                database = NavFitManagement.getNavFitDatabaseFromString(data);
+                database.replaceContents(NavFitManagement.parseObject(data));
                 changed = true;
                 break;
             case 1:
@@ -48,7 +50,7 @@ public class HttpEditHandler implements Api.Endpoint {
                 throw new Api.Error(400);
         }
         if (!changed) throw new Api.Error(400);
-        JedisManager.save(id, session, original, database);
-        Api.ok(exchange, "NAVFIT updated.", null);
+        String digest = JedisManager.save(id, session, original, database);
+        Api.ok(exchange, "NAVFIT updated.", scope == 0 && baseDigest != null ? database : null, digest);
     }
 }

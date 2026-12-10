@@ -13,7 +13,8 @@ public class HttpFileHandler implements Api.Endpoint {
         Map<String,String> fields = Api.form(exchange, session);
         String id = fields.get(Constants.fileUUIDKey);
         int type = Integer.parseInt(fields.get(Constants.typeKey));
-        NavFitDatabase database = JedisManager.open(id, JedisManager.readCiphertext(id, session));
+        String original = JedisManager.readCiphertext(id, session);
+        NavFitDatabase database = JedisManager.open(id, original);
         Object result;
         switch (type) {
             case 1: result = database.createFixedFoldersMap(); break;
@@ -21,7 +22,8 @@ public class HttpFileHandler implements Api.Endpoint {
             case 3: result = database.createReportsForFolderIDMap(Integer.valueOf(fields.get(Constants.typeDataKey))); break;
             default: result = database;
         }
-        Api.ok(exchange, null, result);
+        JedisManager.renewRetention(id, session);
+        Api.ok(exchange, null, result, JedisManager.digest(original));
     }
 
   public static Map<String, List<String>> splitQuery(URI url) throws UnsupportedEncodingException {

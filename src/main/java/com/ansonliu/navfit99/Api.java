@@ -104,7 +104,11 @@ final class Api {
     }
 
     static void ok(HttpExchange exchange, String message, Object data) throws IOException {
-        json(exchange, 200, new JSONResponse(0, message, data, null).toJSONString());
+        ok(exchange, message, data, null);
+    }
+
+    static void ok(HttpExchange exchange, String message, Object data, String digest) throws IOException {
+        json(exchange, 200, new JSONResponse(0, message, data, digest).toJSONString());
     }
 
     static void uptime(HttpExchange exchange) throws IOException {
@@ -114,7 +118,7 @@ final class Api {
 
     static void me(HttpExchange exchange, Session session) throws IOException {
         JSONObject profile = new JSONObject();
-        profile.put("dodId", session.dodId);
+        profile.put("pivId", session.pivId);
         profile.put("commonName", session.commonName);
         json(exchange, 200, profile.toJSONString());
     }

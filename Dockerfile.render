@@ -10,6 +10,7 @@ WORKDIR /app
 
 COPY pom.xml .
 COPY src ./src
+COPY reference/*.accdb ./reference/
 RUN mvn clean install
 
 FROM amazoncorretto:8-alpine-jre AS runner

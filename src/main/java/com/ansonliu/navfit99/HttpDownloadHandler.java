@@ -15,10 +15,11 @@ public class HttpDownloadHandler implements Api.Endpoint {
     public void handle(HttpExchange exchange, Session session) throws IOException {
         String id = HttpExchangeUtilities.getRequestURLParamsFromHttpExchange(exchange).get(Constants.fileUUIDKey);
         String ciphertext = JedisManager.readCiphertext(id, session);
-        sendDownload(exchange, id, JedisManager.open(id, ciphertext));
+        sendDownload(exchange, id, JedisManager.open(id, ciphertext), () -> JedisManager.renewRetention(id, session));
     }
 
-    static void sendDownload(HttpExchange exchange, String fileUUID, NavFitDatabase database) throws IOException {
+    static void sendDownload(HttpExchange exchange, String fileUUID, NavFitDatabase database,
+                             Runnable renewRetention) throws IOException {
         Path tempFile = null;
         try {
             long size;
@@ -31,6 +32,7 @@ public class HttpDownloadHandler implements Api.Endpoint {
                 return;
             }
 
+            renewRetention.run();
             exchange.getResponseHeaders().set("Content-Type", "application/msaccess");
             exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + fileUUID + "." + Constants.dbExtension + "\"");
             exchange.sendResponseHeaders(200, size);

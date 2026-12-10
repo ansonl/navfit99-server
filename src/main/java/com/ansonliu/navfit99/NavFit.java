@@ -6,6 +6,7 @@ import java.net.InetSocketAddress;
 
 public class NavFit {
     public static void main(String[] args) throws IOException {
+        StorageCrypto.validateConfiguration();
         HttpServer server = HttpServer.create(new InetSocketAddress(Integer.parseInt(System.getenv("PORT"))), 0);
         server.createContext("/uptime", Api.route("/uptime", "GET", Api::uptime));
         server.createContext("/me", Api.route("/me", "GET", true, Api::me));

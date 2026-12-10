@@ -9,7 +9,7 @@ public class HttpNewFileHandler implements Api.Endpoint {
         Api.form(exchange, session);
         NavFitDatabase database;
         try {
-            database = new NavFitDatabase(Constants.nf98aEmptyWithRootName);
+            database = NavFitDatabase.newFile();
         } catch (NavFit99FatalException ex) {
             throw new Api.Error(500);
         }

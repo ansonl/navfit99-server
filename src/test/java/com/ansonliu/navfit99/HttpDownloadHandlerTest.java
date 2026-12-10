@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -29,6 +30,7 @@ public class HttpDownloadHandlerTest {
     @Test
     public void concurrentDownloadsAreIndependentAndPartialFilesAreRemoved() throws Exception {
         Map<String, Path> files = new ConcurrentHashMap<>();
+        Set<String> renewed = ConcurrentHashMap.newKeySet();
         CountDownLatch bothWriting = new CountDownLatch(2);
         CountDownLatch finished = new CountDownLatch(3);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -60,7 +62,7 @@ public class HttpDownloadHandlerTest {
                 }
             };
             try {
-                HttpDownloadHandler.sendDownload(exchange, name, database);
+                HttpDownloadHandler.sendDownload(exchange, name, database, () -> renewed.add(name));
             } finally {
                 exchange.close();
                 finished.countDown();
@@ -78,6 +80,9 @@ public class HttpDownloadHandlerTest {
             JSONObject error = (JSONObject) JSONValue.parse(request(port, "partial", false));
             assertEquals(-1L, error.get("Status"));
             assertTrue(finished.await(10, TimeUnit.SECONDS));
+            assertTrue(renewed.contains(firstId));
+            assertTrue(renewed.contains(secondId));
+            assertFalse(renewed.contains("partial"));
             assertNotEquals(files.get(firstId), files.get(secondId));
             for (Path path : files.values()) {
                 assertFalse("Expected the temporary export to be deleted", Files.exists(path));
